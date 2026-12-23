@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $ConfigFile) { $ConfigFile = Join-Path $scriptDir 'server-config.ini' }
-$launcherVersion = '2.2'
+$launcherVersion = '2.3'
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -26,6 +26,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Management;
+using System.Net;
+using System.Text.RegularExpressions;
 
 namespace PzUI {
   internal static class UiGfx {
@@ -595,12 +597,14 @@ namespace PzUI {
     private volatile string statusText = "";
     private string resultPath = "";
     private string errorText = "";
+    private string resultExtra = "";
 
     public bool Finished { get { return finished; } }
     public bool Success { get { return success; } }
     public string StatusText { get { return statusText; } }
     public string ResultPath { get { return resultPath; } }
     public string ErrorText { get { return errorText; } }
+    public string ResultExtra { get { return resultExtra; } }
 
     private static void RunThread(System.Threading.ThreadStart body) {
       System.Threading.Thread th = new System.Threading.Thread(body);
@@ -702,8 +706,34 @@ namespace PzUI {
       });
       return t;
     }
-  }
+    public static PzTask StartUpdateCheck(string repo, string currentVersion) {
+      PzTask t = new PzTask();
+      RunThread(delegate {
+        try {
+          t.statusText = "Проверяю обновления...";
+          try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch { }
+          HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + repo + "/releases/latest");
+          req.UserAgent = "PZ-Server-Launcher/" + currentVersion;
+          req.Accept = "application/vnd.github+json";
+          req.Timeout = 10000;
+          req.ReadWriteTimeout = 10000;
+          using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+          using (StreamReader sr = new StreamReader(resp.GetResponseStream())) {
+            string json = sr.ReadToEnd();
+            Match m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+            if (!m.Success) { t.errorText = "В ответе GitHub нет номера версии."; return; }
+            t.resultPath = m.Groups[1].Value;
+            Match u = Regex.Match(json, "\"html_url\"\\s*:\\s*\"([^\"]+)\"");
+            if (u.Success) t.resultExtra = u.Groups[1].Value;
+            t.success = true;
+          }
+        } catch (Exception ex) { t.errorText = ex.Message; }
+        finally { t.finished = true; }
+      });
+      return t;
+    }  }
 }
+
 '@
 }
 
@@ -722,6 +752,13 @@ function Cfg($name, $default) {
     if ($script:cfg.ContainsKey($name) -and $script:cfg[$name] -ne '') { return $script:cfg[$name] }
     return $default
 }
+$script:githubRepo     = Cfg 'githubRepo' 'El0Dimasso/PZ-Server-Launcher'
+$script:discordInvite  = Cfg 'discordInvite' ''
+$script:repoUrl        = 'https://github.com/' + $script:githubRepo
+$script:issuesUrl      = $script:repoUrl + '/issues/new'
+$script:discussionsUrl = $script:repoUrl + '/discussions'
+$script:releasesUrl    = $script:repoUrl + '/releases/latest'
+
 
 $serverName    = Cfg 'serverName' 'servertest'
 $port          = Cfg 'port' '16261'
@@ -1067,14 +1104,47 @@ Set-Btn $btnExit ([System.Drawing.Color]::FromArgb(152, 58, 58)) 9.5
 $btnExit.TabStop = $false
 $pageMain.Controls.Add($btnExit)
 
+$btnAbout = New-Object PzUI.AeroButton
+$btnAbout.Location = New-Object System.Drawing.Point(30, 358)
+$btnAbout.Size = New-Object System.Drawing.Size(200, 34)
+$btnAbout.Text = 'О проекте'
+Set-Btn $btnAbout ([System.Drawing.Color]::FromArgb(44, 126, 186)) 8.5
+$btnAbout.TabStop = $false
+$pageMain.Controls.Add($btnAbout)
+
+$btnReport = New-Object PzUI.AeroButton
+$btnReport.Location = New-Object System.Drawing.Point(250, 358)
+$btnReport.Size = New-Object System.Drawing.Size(200, 34)
+$btnReport.Text = 'Сообщить о баге'
+Set-Btn $btnReport ([System.Drawing.Color]::FromArgb(44, 126, 186)) 8.5
+$btnReport.TabStop = $false
+$pageMain.Controls.Add($btnReport)
+
+$btnUpdates = New-Object PzUI.AeroButton
+$btnUpdates.Location = New-Object System.Drawing.Point(470, 358)
+$btnUpdates.Size = New-Object System.Drawing.Size(200, 34)
+$btnUpdates.Text = 'Проверить обновления'
+Set-Btn $btnUpdates ([System.Drawing.Color]::FromArgb(38, 140, 78)) 8.5
+$btnUpdates.TabStop = $false
+$pageMain.Controls.Add($btnUpdates)
+
 $lblFooter = New-Object PzUI.FloatLabel
-$lblFooter.Location = New-Object System.Drawing.Point(30, 372)
-$lblFooter.Size = New-Object System.Drawing.Size(640, 84)
-$lblFooter.Font = New-Object System.Drawing.Font('Segoe UI', 8.5)
+$lblFooter.Location = New-Object System.Drawing.Point(30, 398)
+$lblFooter.Size = New-Object System.Drawing.Size(640, 36)
+$lblFooter.Font = New-Object System.Drawing.Font('Segoe UI', 8)
 $lblFooter.ForeColor = [System.Drawing.Color]::FromArgb(190, 220, 242)
 $lblFooter.BackColor = [System.Drawing.Color]::Transparent
-$lblFooter.Text = "Меню открывается сразу и не требует запуска сервера.`r`nСохранение и остановка сервера — кнопкой в окне сервера (вкладка «Сервер»)."
+$lblFooter.Text = "Меню открывается сразу и не требует запуска сервера.`r`nСохранение и остановка сервера — кнопкой в окне сервера (вкладка «Сервер»).  ·  v$launcherVersion"
 $pageMain.Controls.Add($lblFooter)
+
+$lblUpdateMain = New-Object PzUI.FloatLabel
+$lblUpdateMain.Location = New-Object System.Drawing.Point(30, 436)
+$lblUpdateMain.Size = New-Object System.Drawing.Size(640, 26)
+$lblUpdateMain.Font = New-Object System.Drawing.Font('Segoe UI', 8.5, [System.Drawing.FontStyle]::Bold)
+$lblUpdateMain.ForeColor = [System.Drawing.Color]::FromArgb(255, 220, 140)
+$lblUpdateMain.BackColor = [System.Drawing.Color]::Transparent
+$lblUpdateMain.Text = ''
+$pageMain.Controls.Add($lblUpdateMain)
 
 # ---------- страница «Бэкапы» ----------
 $pageBackups = New-Object PzUI.BackdropPanel
@@ -1176,6 +1246,96 @@ $pageBackups.Controls.Add($lblBkStatus)
 
 $script:bkList.Add_SelectionChanged({ Update-BackupSelectedInfo })
 
+# ---------- страница «О проекте» ----------
+$pageAbout = New-Object PzUI.BackdropPanel
+$pageAbout.Location = New-Object System.Drawing.Point(0, 0)
+$pageAbout.Size = New-Object System.Drawing.Size(700, 480)
+$pageAbout.FrameBitmap = $script:backdropFrame
+$pageAbout.Visible = $false
+$backdrop.Controls.Add($pageAbout)
+
+$lblAboutTitle = New-Object PzUI.FloatLabel
+$lblAboutTitle.Location = New-Object System.Drawing.Point(24, 18)
+$lblAboutTitle.Size = New-Object System.Drawing.Size(520, 28)
+$lblAboutTitle.Font = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
+$lblAboutTitle.ForeColor = [System.Drawing.Color]::White
+$lblAboutTitle.BackColor = [System.Drawing.Color]::Transparent
+$lblAboutTitle.Text = 'О проекте'
+$pageAbout.Controls.Add($lblAboutTitle)
+
+$btnAboutBack = New-Object PzUI.AeroButton
+$btnAboutBack.Location = New-Object System.Drawing.Point(592, 18)
+$btnAboutBack.Size = New-Object System.Drawing.Size(84, 32)
+$btnAboutBack.Text = 'Назад'
+Set-Btn $btnAboutBack ([System.Drawing.Color]::FromArgb(44, 126, 186)) 9
+$btnAboutBack.TabStop = $false
+$pageAbout.Controls.Add($btnAboutBack)
+
+$lblAboutInfo = New-Object PzUI.FloatLabel
+$lblAboutInfo.Location = New-Object System.Drawing.Point(24, 56)
+$lblAboutInfo.Size = New-Object System.Drawing.Size(652, 72)
+$lblAboutInfo.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$lblAboutInfo.ForeColor = [System.Drawing.Color]::FromArgb(224, 240, 252)
+$lblAboutInfo.BackColor = [System.Drawing.Color]::Transparent
+$lblAboutInfo.Text = "PZ Server Launcher v$launcherVersion — лаунчер выделенного сервера Project Zomboid (Build 42.23.0).`r`nМеню запуска, моды, админ-панель, редактор мира и бэкапы в одном окне.`r`nИсходники и релизы: $($script:repoUrl)"
+$pageAbout.Controls.Add($lblAboutInfo)
+
+$btnAboutGithub = New-Object PzUI.AeroButton
+$btnAboutGithub.Location = New-Object System.Drawing.Point(24, 148)
+$btnAboutGithub.Size = New-Object System.Drawing.Size(318, 42)
+$btnAboutGithub.Text = 'GitHub репозиторий'
+Set-Btn $btnAboutGithub ([System.Drawing.Color]::FromArgb(44, 126, 186)) 9
+$btnAboutGithub.TabStop = $false
+$pageAbout.Controls.Add($btnAboutGithub)
+
+$btnAboutIssues = New-Object PzUI.AeroButton
+$btnAboutIssues.Location = New-Object System.Drawing.Point(358, 148)
+$btnAboutIssues.Size = New-Object System.Drawing.Size(318, 42)
+$btnAboutIssues.Text = 'Сообщить о баге'
+Set-Btn $btnAboutIssues ([System.Drawing.Color]::FromArgb(44, 126, 186)) 9
+$btnAboutIssues.TabStop = $false
+$pageAbout.Controls.Add($btnAboutIssues)
+
+$btnAboutDiscuss = New-Object PzUI.AeroButton
+$btnAboutDiscuss.Location = New-Object System.Drawing.Point(24, 200)
+$btnAboutDiscuss.Size = New-Object System.Drawing.Size(318, 42)
+$btnAboutDiscuss.Text = 'Обсуждения (Discussions)'
+Set-Btn $btnAboutDiscuss ([System.Drawing.Color]::FromArgb(44, 126, 186)) 9
+$btnAboutDiscuss.TabStop = $false
+$pageAbout.Controls.Add($btnAboutDiscuss)
+
+$btnAboutDiscord = New-Object PzUI.AeroButton
+$btnAboutDiscord.Location = New-Object System.Drawing.Point(358, 200)
+$btnAboutDiscord.Size = New-Object System.Drawing.Size(318, 42)
+$btnAboutDiscord.Text = 'Discord-сообщество'
+Set-Btn $btnAboutDiscord ([System.Drawing.Color]::FromArgb(88, 101, 242)) 9
+$btnAboutDiscord.TabStop = $false
+$pageAbout.Controls.Add($btnAboutDiscord)
+
+$btnAboutLatest = New-Object PzUI.AeroButton
+$btnAboutLatest.Location = New-Object System.Drawing.Point(24, 252)
+$btnAboutLatest.Size = New-Object System.Drawing.Size(318, 42)
+$btnAboutLatest.Text = 'Скачать последнюю версию'
+Set-Btn $btnAboutLatest ([System.Drawing.Color]::FromArgb(44, 126, 186)) 9
+$btnAboutLatest.TabStop = $false
+$pageAbout.Controls.Add($btnAboutLatest)
+
+$btnAboutCheck = New-Object PzUI.AeroButton
+$btnAboutCheck.Location = New-Object System.Drawing.Point(358, 252)
+$btnAboutCheck.Size = New-Object System.Drawing.Size(318, 42)
+$btnAboutCheck.Text = 'Проверить обновления'
+Set-Btn $btnAboutCheck ([System.Drawing.Color]::FromArgb(38, 140, 78)) 9
+$btnAboutCheck.TabStop = $false
+$pageAbout.Controls.Add($btnAboutCheck)
+
+$lblAboutStatus = New-Object PzUI.FloatLabel
+$lblAboutStatus.Location = New-Object System.Drawing.Point(24, 310)
+$lblAboutStatus.Size = New-Object System.Drawing.Size(652, 150)
+$lblAboutStatus.Font = New-Object System.Drawing.Font('Segoe UI', 8.5)
+$lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(210, 232, 250)
+$lblAboutStatus.BackColor = [System.Drawing.Color]::Transparent
+$lblAboutStatus.Text = "Кнопка «Проверить обновления» спрашивает GitHub Releases и сравнивает с версией v$launcherVersion.`r`nБаги и пожелания — в Issues, общение — в Discussions.`r`nСсылку на Discord можно задать в server-config.ini: discordInvite=https://discord.gg/..."
+$pageAbout.Controls.Add($lblAboutStatus)
 # ---------- обновление информации и навигация ----------
 function Update-MainInfo {
     $worldTxt = 'мира ещё нет (создастся при первом запуске)'
@@ -1188,14 +1348,18 @@ function Update-MainInfo {
 }
 
 function Show-Page([string]$name) {
+    $pageMain.Visible = $false
+    $pageBackups.Visible = $false
+    $pageAbout.Visible = $false
     if ($name -eq 'backups') {
-        $pageMain.Visible = $false
         $pageBackups.Visible = $true
         $pageBackups.BringToFront()
         Update-BackupsList
         Update-BackupSelectedInfo
+    } elseif ($name -eq 'about') {
+        $pageAbout.Visible = $true
+        $pageAbout.BringToFront()
     } else {
-        $pageBackups.Visible = $false
         $pageMain.Visible = $true
         $pageMain.BringToFront()
         Update-MainInfo
@@ -1236,6 +1400,116 @@ $btnBkFolder.Add_Click({
         if (-not (Test-Path -LiteralPath $script:backupsRootDir)) { New-Item -ItemType Directory -Force -Path $script:backupsRootDir | Out-Null }
         Start-Process -FilePath 'explorer.exe' -ArgumentList $script:backupsRootDir | Out-Null
     } catch { }
+})
+# ---------- «О проекте», ссылки, проверка обновлений ----------
+function Test-NewerVersion([string]$latestTag, [string]$current) {
+    try {
+        $a = [regex]::Match([string]$latestTag, '\d+(\.\d+)+').Value
+        $b = [regex]::Match([string]$current, '\d+(\.\d+)+').Value
+        if ($a -and $b) { return ([version]$a -gt [version]$b) }
+    } catch { }
+    return $false
+}
+
+$script:updTask = $null
+$script:updTimer = $null
+$script:updSilent = $false
+
+function Start-UpdateCheck([bool]$silent = $false) {
+    if ($script:updTask -and -not $script:updTask.Finished) { return }
+    $script:updSilent = $silent
+    if (-not $silent -and $lblAboutStatus) {
+        $lblAboutStatus.Text = 'Проверяю обновления на GitHub...'
+        $lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(255, 220, 140)
+    }
+    try {
+        $script:updTask = [PzUI.PzTask]::StartUpdateCheck($script:githubRepo, $launcherVersion)
+    } catch {
+        $script:updTask = $null
+        if (-not $silent) {
+            $msg = 'Не удалось проверить обновления: ' + $_.Exception.Message
+            if ($lblAboutStatus) {
+                $lblAboutStatus.Text = $msg
+                $lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(255, 190, 140)
+            }
+            [System.Windows.Forms.MessageBox]::Show($form, $msg, 'Project Zomboid', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        }
+        return
+    }
+    if (-not $script:updTimer) {
+        $script:updTimer = New-Object System.Windows.Forms.Timer
+        $script:updTimer.Interval = 150
+        $script:updTimer.Add_Tick({
+            try {
+                $job = $script:updTask
+                if (-not $job) { $script:updTimer.Stop(); return }
+                if (-not $job.Finished) { return }
+                $script:updTimer.Stop()
+                $script:updTask = $null
+                $silent = $script:updSilent
+                if ($job.Success) {
+                    $tag = [string]$job.ResultPath
+                    $url = [string]$job.ResultExtra
+                    if (-not $url) { $url = $script:releasesUrl }
+                    if (Test-NewerVersion $tag $launcherVersion) {
+                        $msg = "Доступно обновление: $tag (у тебя v$launcherVersion)."
+                        if ($lblAboutStatus) {
+                            $lblAboutStatus.Text = $msg + "`r`nСкачать: $url"
+                            $lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(255, 220, 140)
+                        }
+                        if ($lblUpdateMain) {
+                            $lblUpdateMain.Text = "Доступно обновление $tag — нажми «Проверить обновления», чтобы скачать."
+                            $lblUpdateMain.ForeColor = [System.Drawing.Color]::FromArgb(255, 220, 140)
+                        }
+                        if (-not $silent) {
+                            $r = [System.Windows.Forms.MessageBox]::Show($form, $msg + "`r`n`r`nОткрыть страницу релиза в браузере?", 'Project Zomboid', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Information)
+                            if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { try { Start-Process -FilePath $url | Out-Null } catch { } }
+                        }
+                    } else {
+                        $msg = "Установлена последняя версия: v$launcherVersion."
+                        if ($lblAboutStatus) {
+                            $lblAboutStatus.Text = $msg
+                            $lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(160, 220, 150)
+                        }
+                        if ($lblUpdateMain) { $lblUpdateMain.Text = '' }
+                        if (-not $silent) {
+                            [System.Windows.Forms.MessageBox]::Show($form, $msg, 'Project Zomboid', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+                        }
+                    }
+                } else {
+                    if (-not $silent) {
+                        $msg = 'Не удалось проверить обновления: ' + [string]$job.ErrorText
+                        if ($lblAboutStatus) {
+                            $lblAboutStatus.Text = $msg
+                            $lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(255, 190, 140)
+                        }
+                        [System.Windows.Forms.MessageBox]::Show($form, $msg + "`r`nПроверь подключение к интернету.", 'Project Zomboid', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+                    }
+                }
+            } catch { }
+        })
+    }
+    $script:updTimer.Start()
+}
+
+$btnAbout.Add_Click({ Show-Page 'about' })
+$btnReport.Add_Click({ try { Start-Process -FilePath $script:issuesUrl | Out-Null } catch { } })
+$btnUpdates.Add_Click({
+    Show-Page 'about'
+    Start-UpdateCheck $false
+})
+$btnAboutBack.Add_Click({ Show-Page 'main' })
+$btnAboutGithub.Add_Click({ try { Start-Process -FilePath $script:repoUrl | Out-Null } catch { } })
+$btnAboutIssues.Add_Click({ try { Start-Process -FilePath $script:issuesUrl | Out-Null } catch { } })
+$btnAboutDiscuss.Add_Click({ try { Start-Process -FilePath $script:discussionsUrl | Out-Null } catch { } })
+$btnAboutLatest.Add_Click({ try { Start-Process -FilePath $script:releasesUrl | Out-Null } catch { } })
+$btnAboutCheck.Add_Click({ Start-UpdateCheck $false })
+$btnAboutDiscord.Add_Click({
+    if ($script:discordInvite) {
+        try { Start-Process -FilePath $script:discordInvite | Out-Null } catch { }
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($form, "Ссылка на Discord пока не задана.`r`nВпиши в server-config.ini строку:`r`ndiscordInvite=https://discord.gg/...", 'Project Zomboid', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    }
 })
 # ---------- фоновые операции с бэкапами (не вешают окно) ----------
 $script:bgTask = $null
@@ -1474,6 +1748,7 @@ $script:animTimer.Add_Tick({
 $form.Add_Shown({
     $script:animSw.Restart()
     $script:animTimer.Start()
+    try { Start-UpdateCheck $true } catch { }
 })
 $form.Add_FormClosing({
     param($s, $e)
