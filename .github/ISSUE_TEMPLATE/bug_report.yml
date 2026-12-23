@@ -1,0 +1,41 @@
+name: Баг
+description: Что-то сломалось или работает не так
+title: "[Баг] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо, что сообщаешь о проблеме! Опиши, что произошло, и приложи лог/скриншот, если есть.
+  - type: input
+    id: version
+    attributes:
+      label: Версия лаунчера
+      description: Видна в заголовке окна меню или на странице «О проекте»
+      placeholder: "v2.3"
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Версия Project Zomboid
+      placeholder: "Build 42.23.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось
+      description: Опиши по шагам, что делал и что пошло не так
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Что ожидалось
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи / скриншоты
+      description: Можно перетащить сюда скриншот или текст ошибки
+      render: text
