@@ -7,7 +7,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:launcherSelf = $MyInvocation.MyCommand.Path
 if (-not $ConfigFile) { $ConfigFile = Join-Path $scriptDir 'server-config.ini' }
 
-$launcherVersion = '2.2'
+$launcherVersion = '2.3'
 $gameBuildLabel  = 'Build 42.23.0'
 
 function Say($m, $c = 'Gray') { Write-Host $m -ForegroundColor $c }
