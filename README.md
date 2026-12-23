@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/github/license/El0Dimasso/PZ-Server-Launcher)](LICENSE)
 
 **Лаунчер выделенного сервера Project Zomboid (Build 42.23.0)** — с меню запуска, редактором настроек мира, панелью администратора и бэкапами мира в один клик.
-
+На английский переводить буду, только по просьбе! Пока пишу на великом и могучем!
 > **Скачать:** [PZ-Server-Launcher-v2.2.zip](https://github.com/El0Dimasso/PZ-Server-Launcher/releases/latest/download/PZ-Server-Launcher-v2.2.zip) — распакуй в любую папку и запусти «Запустить сервер.bat».
 
 ![Меню запуска](docs/screenshot-menu.png)
@@ -43,6 +43,7 @@
 - Project Zomboid из Steam (версия Build 42.23.0) — лаунчер запускает сервер из `steamapps\common\ProjectZomboid\jre64\bin\java.exe`;
 - минимум 3 ГБ ОЗУ (рекомендуется 4+ ГБ; `memory=3072` по умолчанию). На 1024 МБ сервер падает с `OutOfMemoryError` при загрузке карты.
 - На машине с 7–8 ГБ ОЗУ не запускайте сервер и игровой клиент одновременно.
+- Короче, нах, у меня на ноуте, с 8Гигами оперативки вы не запустите, РЕКОМЕНДУЮ от 12ГБ!!!
 
 ---
 
