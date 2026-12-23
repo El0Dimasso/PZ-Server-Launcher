@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Обсуждения и вопросы
+    url: https://github.com/El0Dimasso/PZ-Server-Launcher/discussions
+    about: Задай вопрос или пообщайся с другими пользователями
+  - name: Скачать последнюю версию
+    url: https://github.com/El0Dimasso/PZ-Server-Launcher/releases/latest
+    about: Готовый ZIP с лаунчером
