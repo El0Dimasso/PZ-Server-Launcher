@@ -1,0 +1,17 @@
+# Windows / системный мусор
+Thumbs.db
+desktop.ini
+ehthumbs.db
+.DS_Store
+
+# Логи и отладочные файлы
+*.log
+*.tmp
+*.bak
+*.orig
+
+# Личные настройки и кэши
+*.user.ini
+.vscode/
+.idea/
+*.swp
