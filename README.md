@@ -1,6 +1,11 @@
 # PZ Server Launcher
 
+[![Release](https://img.shields.io/github/v/release/El0Dimasso/PZ-Server-Launcher)](https://github.com/El0Dimasso/PZ-Server-Launcher/releases/latest)
+[![License](https://img.shields.io/github/license/El0Dimasso/PZ-Server-Launcher)](LICENSE)
+
 **Лаунчер выделенного сервера Project Zomboid (Build 42.23.0)** — с меню запуска, редактором настроек мира, панелью администратора и бэкапами мира в один клик.
+
+> **Скачать:** [PZ-Server-Launcher-v2.2.zip](https://github.com/El0Dimasso/PZ-Server-Launcher/releases/latest/download/PZ-Server-Launcher-v2.2.zip) — распакуй в любую папку и запусти «Запустить сервер.bat».
 
 ![Меню запуска](docs/screenshot-menu.png)
 
