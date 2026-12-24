@@ -7,7 +7,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:launcherSelf = $MyInvocation.MyCommand.Path
 if (-not $ConfigFile) { $ConfigFile = Join-Path $scriptDir 'server-config.ini' }
 
-$launcherVersion = '2.3'
+$launcherVersion = '2.4'
 $gameBuildLabel  = 'Build 42.23.0'
 
 function Say($m, $c = 'Gray') { Write-Host $m -ForegroundColor $c }
@@ -164,6 +164,9 @@ if ($stopSoundVolume -gt 1) { $stopSoundVolume = 1 }
 # (в т.ч. их позиции в players.db) — защита от отката при переподключении.
 $autoSavePeriod = [int](Cfg 'autoSavePeriod' '5')
 if ($autoSavePeriod -lt 0) { $autoSavePeriod = 0 }
+# Эффекты оформления (окно «Эффекты» в меню): 1 — включено, 0 — выключено.
+$script:effectOuroboros = ((Cfg 'effectOuroboros' '1') -ne '0')
+$script:effectTabSlide  = ((Cfg 'effectTabSlide' '1') -ne '0')
 
 # ---------- find game ----------
 function Find-GameDir {
@@ -1415,6 +1418,463 @@ namespace PzUI {
     }
     protected override void OnResize(EventArgs e) { EnsureVisible(); Invalidate(); base.OnResize(e); }
   }
+
+  // Уроборос: чёрно-белый змей, пожирающий свой хвост. Кольцо растёт от 0%
+  // (впритык к центру) до 100% (впритык к краям панели), в центре — проценты.
+  public static class Ouro {
+    static readonly Color Ink = Color.FromArgb(255, 10, 12, 16);
+    static readonly Color Skin = Color.FromArgb(255, 247, 249, 252);
+    static readonly Color Mouth = Color.FromArgb(255, 14, 16, 22);
+
+    public static void Draw(Graphics g, float w, float h, float percent, float phase, bool showPercent) {
+      if (percent < 0f) percent = 0f;
+      if (percent > 100f) percent = 100f;
+      float cx = w / 2f, cy = h / 2f;
+      float maxOuter = Math.Min(w, h) / 2f - 8f;
+      float minOuter = maxOuter * 0.42f;
+      float outerR = minOuter + (maxOuter - minOuter) * (percent / 100f);
+      DrawSnake(g, cx, cy, outerR, phase);
+      if (showPercent) DrawPercent(g, cx, cy, percent);
+    }
+
+    public static void DrawPercent(Graphics g, float cx, float cy, float percent) {
+      string txt = ((int)Math.Round(percent)) + "%";
+      g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+      using (Font f = new Font("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Point)) {
+        using (StringFormat sf = new StringFormat()) {
+          sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+          RectangleF r = new RectangleF(cx - 90f, cy - 24f, 240f, 48f);
+          using (SolidBrush sh = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.DrawString(txt, f, sh, new RectangleF(r.X + 1f, r.Y + 1f, r.Width, r.Height), sf);
+          using (SolidBrush wh = new SolidBrush(Color.FromArgb(242, 250, 251, 255))) g.DrawString(txt, f, wh, r, sf);
+        }
+      }
+    }
+
+    static float Thick(float s) {
+      if (s < 0.90f) return 1f;
+      float k = (s - 0.90f) / 0.10f;
+      return 1f - 0.80f * (float)Math.Pow(k, 1.25);
+    }
+
+    static void DrawSnake(Graphics g, float cx, float cy, float outerR, float phase) {
+      float Wb = outerR * 0.185f;
+      float hw = Wb * 0.5f;
+      float Rc = outerR - hw;
+      float gap = 0.16f;
+      float headAngle = phase * 0.42f;
+      float sweep = (float)(Math.PI * 2.0) - gap;
+      int N = 260;
+
+      PointF[] outer = new PointF[N + 1];
+      PointF[] inner = new PointF[N + 1];
+      for (int i = 0; i <= N; i++) {
+        float s = (float)i / N;
+        float th = headAngle - sweep * s;
+        float k = Thick(s);
+        float cs = (float)Math.Cos(th), sn = (float)Math.Sin(th);
+        outer[i] = new PointF(cx + cs * (Rc + hw * k), cy + sn * (Rc + hw * k));
+        inner[i] = new PointF(cx + cs * (Rc - hw * k), cy + sn * (Rc - hw * k));
+      }
+
+      using (GraphicsPath band = new GraphicsPath()) {
+        band.AddLines(outer);
+        PointF[] rev = new PointF[N + 1];
+        for (int i = 0; i <= N; i++) rev[i] = inner[N - i];
+        band.AddLines(rev);
+        band.CloseFigure();
+        using (SolidBrush bf = new SolidBrush(Skin)) g.FillPath(bf, band);
+        using (Pen op = new Pen(Ink, Math.Max(1.3f, Wb * 0.058f))) { op.LineJoin = LineJoin.Round; g.DrawPath(op, band); }
+
+        int Nu = 120, Nv = 3;
+        using (Pen sp = new Pen(Color.FromArgb(200, 10, 12, 16), Math.Max(0.9f, Wb * 0.033f))) {
+          sp.StartCap = LineCap.Round; sp.EndCap = LineCap.Round; sp.LineJoin = LineJoin.Round;
+          g.SetClip(band);
+          for (int fam = 0; fam < 2; fam++) {
+            for (int c = -Nv - 1; c <= Nu + Nv + 1; c++) {
+              float s0 = (float)(c - Nv) / Nu;
+              float s1 = (float)(c + Nv) / Nu;
+              if (s1 < 0f || s0 > 1f) continue;
+              if (s0 < 0f) s0 = 0f;
+              if (s1 > 1f) s1 = 1f;
+              int steps = 6;
+              PointF[] pts = new PointF[steps + 1];
+              int cnt = 0;
+              for (int j = 0; j <= steps; j++) {
+                float s = s0 + (s1 - s0) * j / steps;
+                float t = (fam == 0) ? ((float)c - s * Nu) / Nv : (s * Nu - (float)c) / Nv;
+                float k = Thick(s);
+                if (t > k || t < -k) continue;
+                float th = headAngle - sweep * s;
+                float cs = (float)Math.Cos(th), sn = (float)Math.Sin(th);
+                float r = Rc + t * hw * k;
+                pts[cnt++] = new PointF(cx + cs * r, cy + sn * r);
+              }
+              if (cnt >= 2) {
+                float shim = 0.5f + 0.5f * (float)Math.Sin(phase * 1.7f + c * 0.6f);
+                sp.Color = Color.FromArgb(185 + (int)(50 * shim), 10, 12, 16);
+                PointF[] use = new PointF[cnt];
+                for (int q = 0; q < cnt; q++) use[q] = pts[q];
+                g.DrawLines(sp, use);
+              }
+            }
+          }
+          g.ResetClip();
+        }
+      }
+
+      // head anchored on the body centerline at headAngle; +x along travel, +y inward.
+      float hx = cx + (float)Math.Cos(headAngle) * Rc;
+      float hy = cy + (float)Math.Sin(headAngle) * Rc;
+      float u = Wb;
+      float open = JawOpen(phase);
+
+      GraphicsState hst = g.Save();
+      g.TranslateTransform(hx, hy);
+      g.RotateTransform((float)(headAngle * 180.0 / Math.PI) + 90f);
+      DrawHeadAt(g, 0f, 0f, u, phase, open, Blink(phase), Flick(phase));
+      g.Restore(hst);
+    }
+    public static float JawOpen(float phase) {
+      float period = 3.2f;
+      float t = phase % period; if (t < 0f) t += period;
+      float u;
+      if (t < 0.45f) u = 0.35f + 0.65f * (t / 0.45f);
+      else if (t < 1.30f) u = 1f;
+      else if (t < 1.44f) u = 1f - (t - 1.30f) / 0.14f;
+      else if (t < 2.10f) u = 0f;
+      else u = (t - 2.10f) / (period - 2.10f) * 0.35f;
+      u = u * u * (3f - 2f * u);
+      float tremble = 1f + 0.03f * (float)Math.Sin(phase * 12.0f) * u;
+      return u * tremble;
+    }
+
+    public static float Flick(float phase) {
+      float period = 2.6f;
+      float t = phase % period; if (t < 0f) t += period;
+      if (t < 1.1f) { float a = t / 1.1f; return (float)Math.Pow(Math.Sin(Math.PI * a), 0.65f); }
+      return 0f;
+    }
+
+    public static float Blink(float phase) {
+      float period = 4.0f;
+      float t = phase % period; if (t < 0f) t += period;
+      float dur = 0.16f;
+      if (t > dur) return 0f;
+      return (float)Math.Sin(Math.PI * t / dur);
+    }
+
+    static PointF Pt(float x, float y, float u, PointF o) { return new PointF(o.X + x * u, o.Y + y * u); }
+
+    static PointF Rot(PointF p, PointF c, float a) {
+      float cs = (float)Math.Cos(a), sn = (float)Math.Sin(a);
+      float dx = p.X - c.X, dy = p.Y - c.Y;
+      return new PointF(c.X + dx * cs - dy * sn, c.Y + dx * sn + dy * cs);
+    }
+
+    public static void DrawHeadAt(Graphics g, float ox, float oy, float u, float phase, float open, float blink, float ext) {
+      PointF O = new PointF(ox, oy);
+      float outW = Math.Max(1.4f, u * 0.058f);
+      float ja = (14f + 46f * open) * (float)Math.PI / 180f;
+      PointF hinge = Pt(0.28f, 0.22f, u, O);
+
+      // --------- polygons ---------
+      // skull
+      PointF S0 = Pt(-0.30f, -0.50f, u, O);
+      PointF S1 = Pt( 0.25f, -0.66f, u, O);
+      PointF S2 = Pt( 0.60f, -0.56f, u, O);
+      PointF S3 = Pt( 1.05f, -0.30f, u, O);
+      PointF S4 = Pt( 1.42f, -0.06f, u, O);
+      PointF S5 = Pt( 1.50f,  0.12f, u, O);
+      PointF S6 = Pt( 1.36f,  0.16f, u, O);
+      PointF S7 = Pt( 1.00f,  0.16f, u, O);
+      PointF S8 = Pt( 0.62f,  0.18f, u, O);
+      PointF S9 = Pt( 0.28f,  0.22f, u, O);
+      PointF S10 = Pt(0.15f,  0.48f, u, O);
+      PointF S11 = Pt(-0.02f, 0.60f, u, O);
+      PointF S12 = Pt(-0.30f, 0.55f, u, O);
+      PointF[] sk = new PointF[] { S0, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 };
+
+      // jaw (relative to hinge, closed pose)
+      PointF[] jawRel = new PointF[] {
+        new PointF(0.00f * u,  0.02f * u),
+        new PointF(0.35f * u,  0.00f * u),
+        new PointF(0.72f * u, -0.02f * u),
+        new PointF(1.02f * u, -0.02f * u),   // jaw tip
+        new PointF(1.06f * u,  0.04f * u),
+        new PointF(0.86f * u,  0.15f * u),
+        new PointF(0.58f * u,  0.24f * u),
+        new PointF(0.28f * u,  0.23f * u),
+        new PointF(0.06f * u,  0.14f * u)
+      };
+
+      // --------- 1. mouth cavity ---------
+      PointF jTip = Rot(new PointF(hinge.X + 1.02f * u, hinge.Y - 0.02f * u), hinge, ja);
+      PointF jMid = Rot(new PointF(hinge.X + 0.50f * u, hinge.Y - 0.01f * u), hinge, ja);
+      PointF jBack = Rot(new PointF(hinge.X + 0.05f * u, hinge.Y + 0.01f * u), hinge, ja);
+      using (GraphicsPath mp = new GraphicsPath()) {
+        mp.AddPolygon(new PointF[] { S7, S8, S9, jBack, jMid, jTip, S6, S5 });
+        using (SolidBrush mb = new SolidBrush(Mouth)) g.FillPath(mb, mp);
+      }
+
+      // --------- 1b. tail tip inside the mouth ---------
+      {
+        int TS = 8;
+        PointF[] tOut = new PointF[TS + 1];
+        PointF[] tIn = new PointF[TS + 1];
+        for (int i = 0; i <= TS; i++) {
+          float tt = (float)i / TS;
+          float x = 1.02f - 0.42f * tt;
+          float y = 0.06f + 0.07f * tt;
+          float hw = 0.16f - 0.11f * tt;
+          tOut[i] = Pt(x, y - hw, u, O);
+          tIn[i] = Pt(x, y + hw, u, O);
+        }
+        using (GraphicsPath tp = new GraphicsPath()) {
+          PointF[] poly = new PointF[(TS + 1) * 2];
+          for (int i = 0; i <= TS; i++) poly[i] = tOut[i];
+          for (int i = 0; i <= TS; i++) poly[TS + 1 + i] = tIn[TS - i];
+          tp.AddLines(poly);
+          tp.CloseFigure();
+          using (SolidBrush tb = new SolidBrush(Skin)) g.FillPath(tb, tp);
+          using (Pen tpen = new Pen(Ink, Math.Max(1.2f, u * 0.045f))) { tpen.LineJoin = LineJoin.Round; g.DrawPath(tpen, tp); }
+        }
+      }
+
+      // --------- 2. lower jaw (rotated) ---------
+      GraphicsState jst = g.Save();
+      g.TranslateTransform(hinge.X, hinge.Y);
+      g.RotateTransform(ja * 180f / (float)Math.PI);
+      using (GraphicsPath jp = new GraphicsPath()) {
+        jp.AddClosedCurve(jawRel, 0.12f);
+        using (SolidBrush jb = new SolidBrush(Skin)) g.FillPath(jb, jp);
+        using (Pen jh = new Pen(Color.FromArgb(110, 10, 12, 16), Math.Max(0.65f, u * 0.022f))) {
+          jh.StartCap = LineCap.Round; jh.EndCap = LineCap.Round;
+          GraphicsState js2 = g.Save();
+          g.SetClip(jp, CombineMode.Intersect);
+          for (int i = 0; i < 3; i++) {
+            float y0 = 0.06f * u + i * 0.07f * u;
+            g.DrawLine(jh, 0.05f * u, y0, 1.00f * u, (y0 + 0.05f * u));
+          }
+          g.Restore(js2);
+        }
+        using (Pen jpen = new Pen(Ink, outW)) { jpen.LineJoin = LineJoin.Round; g.DrawPath(jpen, jp); }
+        // lower teeth
+        using (Pen tp = new Pen(Ink, outW * 0.45f)) {
+          tp.LineJoin = LineJoin.Round;
+          float[] fx = new float[] { 0.34f, 0.56f, 0.76f };
+          float[] fh = new float[] { 0.075f, 0.09f, 0.08f };
+          for (int i = 0; i < fx.Length; i++) {
+            float x = fx[i] * u;
+            float yb = -0.01f * u;
+            PointF[] tri = new PointF[] {
+              new PointF(x - 0.038f * u, yb),
+              new PointF(x + 0.038f * u, yb),
+              new PointF(x + 0.005f * u, yb - fh[i] * u)
+            };
+            using (SolidBrush tb = new SolidBrush(Skin)) g.FillPolygon(tb, tri);
+            g.DrawPolygon(tp, tri);
+          }
+        }
+      }
+      g.Restore(jst);
+
+      // --------- 3. tongue ---------
+      {
+        float tExt = 0.2f + 0.8f * ext;
+        float tlen = u * (0.55f + 0.55f * tExt);
+        PointF baseP = Pt(0.90f, 0.20f, u, O);
+        int TN = 24;
+        PointF[] pp = new PointF[TN + 1];
+        for (int i = 0; i <= TN; i++) {
+          float t = (float)i / TN;
+          float x = baseP.X - 0.42f * u * t * t + (float)Math.Sin(t * 5.0f - phase * 8.5f) * 0.05f * u * t;
+          float y = baseP.Y + tlen * t;
+          pp[i] = new PointF(x, y);
+        }
+        PointF[] tl = new PointF[TN + 1];
+        PointF[] tr = new PointF[TN + 1];
+        for (int i = 0; i <= TN; i++) {
+          float t = (float)i / TN;
+          float dx, dy;
+          if (i == 0) { dx = pp[1].X - pp[0].X; dy = pp[1].Y - pp[0].Y; }
+          else if (i == TN) { dx = pp[TN].X - pp[TN - 1].X; dy = pp[TN].Y - pp[TN - 1].Y; }
+          else { dx = pp[i + 1].X - pp[i - 1].X; dy = pp[i + 1].Y - pp[i - 1].Y; }
+          float dl = (float)Math.Sqrt(dx * dx + dy * dy);
+          if (dl < 0.0001f) { dx = 1f; dy = 0f; dl = 1f; }
+          dx /= dl; dy /= dl;
+          float w = u * (0.030f * (1f - t) + 0.012f);
+          tl[i] = new PointF(pp[i].X - dy * w, pp[i].Y + dx * w);
+          tr[i] = new PointF(pp[i].X + dy * w, pp[i].Y - dx * w);
+        }
+        using (GraphicsPath tpath = new GraphicsPath()) {
+          PointF[] poly = new PointF[(TN + 1) * 2];
+          for (int i = 0; i <= TN; i++) poly[i] = tl[i];
+          for (int i = 0; i <= TN; i++) poly[TN + 1 + i] = tr[TN - i];
+          tpath.AddLines(poly);
+          tpath.CloseFigure();
+          using (SolidBrush tb = new SolidBrush(Ink)) g.FillPath(tb, tpath);
+        }
+        PointF fb = pp[TN], fb2 = pp[TN - 1];
+        float fdx = fb.X - fb2.X, fdy = fb.Y - fb2.Y;
+        float fdl = (float)Math.Sqrt(fdx * fdx + fdy * fdy);
+        if (fdl < 0.0001f) { fdx = 1f; fdy = 0f; fdl = 1f; }
+        fdx /= fdl; fdy /= fdl;
+        float fpx = -fdy, fpy = fdx;
+        float flen = u * (0.14f + 0.12f * tExt);
+        using (Pen fp = new Pen(Ink, Math.Max(0.9f, u * 0.030f))) {
+          fp.StartCap = LineCap.Round; fp.EndCap = LineCap.Round; fp.LineJoin = LineJoin.Round;
+          for (int dir = -1; dir <= 1; dir += 2) {
+            PointF[] pr = new PointF[7];
+            for (int i = 0; i <= 6; i++) {
+              float t = i / 6f;
+              float bend = 0.40f * t * t * dir;
+              pr[i] = new PointF(fb.X + fdx * flen * t + fpx * flen * bend, fb.Y + fdy * flen * t + fpy * flen * bend);
+            }
+            g.DrawCurve(fp, pr, 0.5f);
+          }
+        }
+      }
+
+      // --------- 4. skull ---------
+      using (GraphicsPath skp = new GraphicsPath()) {
+        skp.AddClosedCurve(sk, 0.10f);
+        using (SolidBrush sb = new SolidBrush(Skin)) g.FillPath(sb, skp);
+
+        // lattice scales
+        using (Pen sp = new Pen(Color.FromArgb(170, 10, 12, 16), Math.Max(0.7f, u * 0.028f))) {
+          sp.StartCap = LineCap.Round; sp.EndCap = LineCap.Round; sp.LineJoin = LineJoin.Round;
+          GraphicsState sst = g.Save();
+          g.SetClip(skp, CombineMode.Intersect);
+          g.TranslateTransform(O.X, O.Y);
+          g.RotateTransform(-18f);
+          float span = 2.6f * u;
+          float cell = 0.185f * u;
+          for (int fam = 0; fam < 2; fam++) {
+            float sgn = fam == 0 ? 1f : -1f;
+            for (float o = -span; o <= span; o += cell) {
+              g.DrawLine(sp, -span, o, span, o + sgn * span);
+            }
+          }
+          g.Restore(sst);
+        }
+
+        // outline only along the front/outer contour (back merges into body)
+        using (GraphicsPath skl = new GraphicsPath()) {
+          PointF[] line = new PointF[sk.Length - 2];
+          for (int i = 0; i < line.Length; i++) line[i] = sk[i];
+          skl.AddCurve(line, 0.10f);
+          using (Pen spen = new Pen(Ink, outW)) { spen.LineJoin = LineJoin.Round; g.DrawPath(spen, skl); }
+        }
+
+        // upper fangs
+        float[] fx = new float[] { 1.22f, 1.00f, 0.82f };
+        float[] fy = new float[] { 0.150f, 0.162f, 0.170f };
+        float[] fh = new float[] { 0.16f, 0.085f, 0.07f };
+        using (Pen tp = new Pen(Ink, outW * 0.45f)) {
+          tp.LineJoin = LineJoin.Round;
+          for (int i = 0; i < fx.Length; i++) {
+            float x = fx[i] * u;
+            float yb = fy[i] * u;
+            PointF[] tri = new PointF[] {
+              new PointF(O.X + x - 0.038f * u, O.Y + yb),
+              new PointF(O.X + x + 0.038f * u, O.Y + yb),
+              new PointF(O.X + x + 0.005f * u, O.Y + yb + fh[i] * u)
+            };
+            using (SolidBrush tb = new SolidBrush(Skin)) g.FillPolygon(tb, tri);
+            g.DrawPolygon(tp, tri);
+          }
+        }
+
+        // brow wedge above the eye
+        using (GraphicsPath brp = new GraphicsPath()) {
+          brp.AddPolygon(new PointF[] {
+            Pt(0.20f, -0.44f, u, O),
+            Pt(0.46f, -0.58f, u, O),
+            Pt(0.84f, -0.50f, u, O),
+            Pt(0.62f, -0.42f, u, O)
+          });
+          using (SolidBrush brb = new SolidBrush(Ink)) g.FillPath(brb, brp);
+        }
+
+        // nostril
+        using (Pen np = new Pen(Ink, Math.Max(0.9f, outW * 0.45f))) {
+          np.StartCap = LineCap.Round; np.EndCap = LineCap.Round;
+          g.DrawLine(np, Pt(1.24f, -0.12f, u, O), Pt(1.30f, -0.05f, u, O));
+        }
+
+        // eye
+        PointF eye = Pt(0.58f, -0.40f, u, O);
+        DrawEye(g, eye, 0.24f * u, 0.105f * u, phase, blink, outW);
+      }
+    }
+
+    static void DrawEye(Graphics g, PointF c, float w, float h, float phase, float blink, float outW) {
+      GraphicsState eg = g.Save();
+      g.TranslateTransform(c.X, c.Y);
+      g.RotateTransform(-12f);
+      if (blink > 0.86f) {
+        using (Pen lid = new Pen(Ink, outW * 0.9f)) {
+          lid.StartCap = LineCap.Round; lid.EndCap = LineCap.Round;
+          g.DrawArc(lid, -w * 0.5f, -h * 0.25f, w, h * 0.5f, 10f, 160f);
+        }
+        g.Restore(eg);
+        return;
+      }
+      float hh = h * (0.16f + 0.84f * (1f - blink));
+      RectangleF er = new RectangleF(-w * 0.5f, -hh * 0.5f, w, hh);
+      using (GraphicsPath ep = new GraphicsPath()) {
+        ep.AddEllipse(er);
+        using (SolidBrush wb = new SolidBrush(Color.FromArgb(255, 252, 252, 252))) g.FillPath(wb, ep);
+        using (Pen ol = new Pen(Ink, outW * 0.62f)) g.DrawPath(ol, ep);
+      }
+      float pw = w * 0.30f;
+      float ph = hh * 0.86f;
+      float pdx = (float)Math.Sin(phase * 0.6f) * w * 0.05f;
+      using (SolidBrush pb = new SolidBrush(Ink)) g.FillEllipse(pb, pdx - pw * 0.5f, -ph * 0.5f, pw, ph);
+      using (SolidBrush hb = new SolidBrush(Color.FromArgb(235, 255, 255, 255))) g.FillEllipse(hb, pdx - pw * 0.05f, -ph * 0.30f, pw * 0.34f, ph * 0.14f);
+      g.Restore(eg);
+    }
+  }
+
+  // Панель-фон, которая сама рисует картинку и уроборос поверх неё.
+  public class OuroPanel : Panel {
+    private Bitmap baseBitmap;
+    private float percent = 1f;
+    private float phase = 0f;
+    private bool ouroOn = true;
+    private bool showPercent = true;
+
+    public Bitmap BaseBitmap { get { return baseBitmap; } set { baseBitmap = value; Invalidate(); } }
+    public float Percent { get { return percent; } set { percent = value; Invalidate(); } }
+    public float Phase { get { return phase; } set { phase = value; Invalidate(); } }
+    public bool OuroOn { get { return ouroOn; } set { ouroOn = value; Invalidate(); } }
+    public bool ShowPercent { get { return showPercent; } set { showPercent = value; Invalidate(); } }
+
+    public OuroPanel() {
+      SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+      BackColor = Color.FromArgb(12, 42, 72);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) {
+      Graphics g = e.Graphics;
+      int w = Math.Max(1, Width), h = Math.Max(1, Height);
+      if (baseBitmap != null) {
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(baseBitmap, 0, 0, w, h);
+      } else {
+        using (LinearGradientBrush lg = new LinearGradientBrush(new Rectangle(0, 0, w, h), Color.FromArgb(28, 98, 152), Color.FromArgb(8, 30, 54), 90f)) {
+          g.FillRectangle(lg, 0, 0, w, h);
+        }
+      }
+      if (ouroOn) {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        Ouro.Draw(g, w, h, percent, phase, showPercent);
+      }
+    }
+    protected override void OnPaint(PaintEventArgs e) { }
+  }
 }
 '@
 }
@@ -1553,13 +2013,17 @@ $pageHost.Anchor = 'Top,Bottom,Left,Right'
 $pageHost.BackColor = [System.Drawing.Color]::FromArgb(10, 34, 60)
 $form.Controls.Add($pageHost)
 
-$pageLaunch = New-Object System.Windows.Forms.Panel
+# Страница «Сервер» — панель с уроборосом на фоне (если эффект включён).
+$pageLaunch = New-Object PzUI.OuroPanel
 $pageLaunch.Location = New-Object System.Drawing.Point(0, 0)
 $pageLaunch.Size = $pageHost.ClientSize
 $pageLaunch.Anchor = 'Top,Bottom,Left,Right'
 $pageLaunch.BackColor = [System.Drawing.Color]::FromArgb(12, 42, 72)
-$pageLaunch.BackgroundImage = $form.BackgroundImage
-$pageLaunch.BackgroundImageLayout = 'Stretch'
+$pageLaunch.BaseBitmap = $form.BackgroundImage
+$pageLaunch.OuroOn = [bool]$script:effectOuroboros
+$pageLaunch.ShowPercent = [bool]$script:effectOuroboros
+$pageLaunch.Percent = 1
+$pageLaunch.Phase = 0
 $pageLaunch.Visible = $true
 $pageHost.Controls.Add($pageLaunch)
 
@@ -1664,7 +2128,7 @@ $lblLast.Text = ''
 $pageLaunch.Controls.Add($lblLast)
 
 $lblPort = New-Object System.Windows.Forms.Label
-$lblPort.Location = New-Object System.Drawing.Point(20, 240)
+$lblPort.Location = New-Object System.Drawing.Point(20, 452)
 $lblPort.Size = New-Object System.Drawing.Size(660, 24)
 $lblPort.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $lblPort.ForeColor = [System.Drawing.Color]::FromArgb(220, 238, 250)
@@ -1673,7 +2137,7 @@ $lblPort.Text = "Порт: UDP $port   (сервер: $serverName)"
 $pageLaunch.Controls.Add($lblPort)
 
 $btnSave = New-Object PzUI.AeroButton
-$btnSave.Location = New-Object System.Drawing.Point(352, 276)
+$btnSave.Location = New-Object System.Drawing.Point(352, 482)
 $btnSave.Size = New-Object System.Drawing.Size(148, 34)
 $btnSave.Anchor = 'Top,Right'
 $btnSave.Text = 'Сохранить'
@@ -1681,7 +2145,7 @@ Set-AeroButton $btnSave ([System.Drawing.Color]::FromArgb(38, 140, 78))
 $pageLaunch.Controls.Add($btnSave)
 
 $btnStop = New-Object PzUI.AeroButton
-$btnStop.Location = New-Object System.Drawing.Point(512, 276)
+$btnStop.Location = New-Object System.Drawing.Point(512, 482)
 $btnStop.Size = New-Object System.Drawing.Size(168, 34)
 $btnStop.Anchor = 'Top,Right'
 $btnStop.Text = 'Сохранить и остановить'
@@ -2907,12 +3371,21 @@ function Switch-Tab([string]$name) {
     $dir = if ($toX -gt $fromX) { 1 } else { -1 }
     $script:activeTab = $name
     Set-TabLook $name
+    if ($name -eq 'world') { try { Load-WorldFileToUi } catch { }; try { Update-WorldServerInfo } catch { } }
+    if ($name -eq 'backups') { try { Update-BackupsList } catch { } }
+    if (-not $script:effectTabSlide) {
+        $old.Visible = $false
+        $old.Left = 0
+        $new.Left = 0
+        $new.Visible = $true
+        $new.BringToFront()
+        $tabIndicator.Left = $toX
+        return
+    }
     $tabBtnLaunch.Enabled = $false
     $tabBtnCmd.Enabled = $false
     $tabBtnWorld.Enabled = $false
     $tabBtnBackups.Enabled = $false
-    if ($name -eq 'world') { try { Load-WorldFileToUi } catch { }; try { Update-WorldServerInfo } catch { } }
-    if ($name -eq 'backups') { try { Update-BackupsList } catch { } }
     $old.Visible = $true
     $new.Left = $script:tabOffset * $dir
     $new.Visible = $true
@@ -3036,6 +3509,11 @@ $timer.Add_Tick({
         $pct = [int][Math]::Min(100, [Math]::Max(1, [Math]::Round($script:progress)))
         $barPct = $pct
         $script:barPct = $pct
+        try {
+            $pageLaunch.Percent = [float]$pct
+            $pageLaunch.OuroOn = [bool]$script:effectOuroboros
+            $pageLaunch.ShowPercent = [bool]$script:effectOuroboros
+        } catch { }
         $bar.Invalidate()
         $suffix = if ($script:stageRank -eq 8) { ' ≈' } else { '' }
         $lblStage.Text = "$pct%$suffix  $($script:stageName)"
@@ -3072,6 +3550,27 @@ $timer.Add_Tick({
 })
 $script:timer = $timer
 $timer.Start()
+
+# ---------- анимация уробороса (вращение змея на экране загрузки) ----------
+$script:ouroTimer = New-Object System.Windows.Forms.Timer
+$script:ouroTimer.Interval = 33
+$script:ouroSw = [System.Diagnostics.Stopwatch]::StartNew()
+$script:ouroTimer.Add_Tick({
+    try {
+        if (-not $script:effectOuroboros) { return }
+        if (-not $pageLaunch.Visible) { return }
+        $dt = [float]$script:ouroSw.Elapsed.TotalSeconds
+        $script:ouroSw.Restart()
+        $pageLaunch.Phase = [float]($pageLaunch.Phase + $dt)
+    } catch { }
+})
+$form.Add_Shown({
+    $script:ouroSw.Restart()
+    $script:ouroTimer.Start()
+})
+$form.Add_FormClosed({
+    try { $script:ouroTimer.Stop() } catch { }
+})
 
 $btnSave.Add_Click({
     if ($script:proc.HasExited -or $script:stopping) { return }
