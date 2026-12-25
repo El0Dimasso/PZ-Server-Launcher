@@ -7,7 +7,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:launcherSelf = $MyInvocation.MyCommand.Path
 if (-not $ConfigFile) { $ConfigFile = Join-Path $scriptDir 'server-config.ini' }
 
-$launcherVersion = '2.3'
+$launcherVersion = '2.4'
 $gameBuildLabel  = 'Build 42.23.0'
 
 function Say($m, $c = 'Gray') { Write-Host $m -ForegroundColor $c }
@@ -164,6 +164,8 @@ if ($stopSoundVolume -gt 1) { $stopSoundVolume = 1 }
 # (в т.ч. их позиции в players.db) — защита от отката при переподключении.
 $autoSavePeriod = [int](Cfg 'autoSavePeriod' '5')
 if ($autoSavePeriod -lt 0) { $autoSavePeriod = 0 }
+# Эффекты оформления (окно «Эффекты» в меню): 1 — включено, 0 — выключено.
+$script:effectTabSlide  = ((Cfg 'effectTabSlide' '1') -ne '0')
 
 # ---------- find game ----------
 function Find-GameDir {
@@ -1415,6 +1417,7 @@ namespace PzUI {
     }
     protected override void OnResize(EventArgs e) { EnsureVisible(); Invalidate(); base.OnResize(e); }
   }
+
 }
 '@
 }
@@ -1553,6 +1556,7 @@ $pageHost.Anchor = 'Top,Bottom,Left,Right'
 $pageHost.BackColor = [System.Drawing.Color]::FromArgb(10, 34, 60)
 $form.Controls.Add($pageHost)
 
+# Страница «Сервер»
 $pageLaunch = New-Object System.Windows.Forms.Panel
 $pageLaunch.Location = New-Object System.Drawing.Point(0, 0)
 $pageLaunch.Size = $pageHost.ClientSize
@@ -1664,7 +1668,7 @@ $lblLast.Text = ''
 $pageLaunch.Controls.Add($lblLast)
 
 $lblPort = New-Object System.Windows.Forms.Label
-$lblPort.Location = New-Object System.Drawing.Point(20, 240)
+$lblPort.Location = New-Object System.Drawing.Point(20, 452)
 $lblPort.Size = New-Object System.Drawing.Size(660, 24)
 $lblPort.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $lblPort.ForeColor = [System.Drawing.Color]::FromArgb(220, 238, 250)
@@ -1673,7 +1677,7 @@ $lblPort.Text = "Порт: UDP $port   (сервер: $serverName)"
 $pageLaunch.Controls.Add($lblPort)
 
 $btnSave = New-Object PzUI.AeroButton
-$btnSave.Location = New-Object System.Drawing.Point(352, 276)
+$btnSave.Location = New-Object System.Drawing.Point(352, 482)
 $btnSave.Size = New-Object System.Drawing.Size(148, 34)
 $btnSave.Anchor = 'Top,Right'
 $btnSave.Text = 'Сохранить'
@@ -1681,7 +1685,7 @@ Set-AeroButton $btnSave ([System.Drawing.Color]::FromArgb(38, 140, 78))
 $pageLaunch.Controls.Add($btnSave)
 
 $btnStop = New-Object PzUI.AeroButton
-$btnStop.Location = New-Object System.Drawing.Point(512, 276)
+$btnStop.Location = New-Object System.Drawing.Point(512, 482)
 $btnStop.Size = New-Object System.Drawing.Size(168, 34)
 $btnStop.Anchor = 'Top,Right'
 $btnStop.Text = 'Сохранить и остановить'
@@ -2907,12 +2911,21 @@ function Switch-Tab([string]$name) {
     $dir = if ($toX -gt $fromX) { 1 } else { -1 }
     $script:activeTab = $name
     Set-TabLook $name
+    if ($name -eq 'world') { try { Load-WorldFileToUi } catch { }; try { Update-WorldServerInfo } catch { } }
+    if ($name -eq 'backups') { try { Update-BackupsList } catch { } }
+    if (-not $script:effectTabSlide) {
+        $old.Visible = $false
+        $old.Left = 0
+        $new.Left = 0
+        $new.Visible = $true
+        $new.BringToFront()
+        $tabIndicator.Left = $toX
+        return
+    }
     $tabBtnLaunch.Enabled = $false
     $tabBtnCmd.Enabled = $false
     $tabBtnWorld.Enabled = $false
     $tabBtnBackups.Enabled = $false
-    if ($name -eq 'world') { try { Load-WorldFileToUi } catch { }; try { Update-WorldServerInfo } catch { } }
-    if ($name -eq 'backups') { try { Update-BackupsList } catch { } }
     $old.Visible = $true
     $new.Left = $script:tabOffset * $dir
     $new.Visible = $true

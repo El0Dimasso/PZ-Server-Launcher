@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $ConfigFile) { $ConfigFile = Join-Path $scriptDir 'server-config.ini' }
-$launcherVersion = '2.3'
+$launcherVersion = '2.4'
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -423,6 +423,97 @@ namespace PzUI {
     }
   }
 
+  public class AeroCheck : Control {
+    private bool isChecked = true;
+    public event EventHandler CheckedChanged;
+    public bool Checked {
+      get { return isChecked; }
+      set { if (isChecked != value) { isChecked = value; Invalidate(); EventHandler h = CheckedChanged; if (h != null) h(this, EventArgs.Empty); } }
+    }
+    public AeroCheck() {
+      SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+      BackColor = Color.Transparent;
+      ForeColor = Color.White;
+      Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+      Cursor = Cursors.Hand;
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) {
+      Graphics g = e.Graphics;
+      BackdropPanel bp = null;
+      Control c = Parent;
+      Control child = this;
+      int ox = 0, oy = 0;
+      while (c != null) {
+        ox += child.Left; oy += child.Top;
+        BackdropPanel cand = c as BackdropPanel;
+        if (cand != null) { bp = cand; break; }
+        child = c; c = c.Parent;
+      }
+      if (bp != null && bp.FrameBitmap != null) {
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.DrawImage(bp.FrameBitmap, new Rectangle(0, 0, Width, Height), new Rectangle(ox, oy, Width, Height), GraphicsUnit.Pixel);
+      } else if (Parent != null) {
+        GraphicsState st = g.Save();
+        g.TranslateTransform(-Left, -Top);
+        using (PaintEventArgs pe = new PaintEventArgs(g, Parent.ClientRectangle)) {
+          InvokePaintBackground(Parent, pe);
+          InvokePaint(Parent, pe);
+        }
+        g.Restore(st);
+      } else {
+        base.OnPaintBackground(e);
+      }
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+      Graphics g = e.Graphics;
+      OnPaintBackground(e);
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+      float box = 22f;
+      float y = (Height - box) / 2f;
+      RectangleF r = new RectangleF(1.5f, y, box, box);
+      Color accent = Color.FromArgb(52, 150, 96);
+      using (GraphicsPath p = UiGfx.RoundRect(r, 6f)) {
+        if (isChecked) {
+          Color top = UiGfx.Mix(accent, Color.White, 0.30f);
+          Color bot = UiGfx.Mix(accent, Color.Black, 0.25f);
+          using (LinearGradientBrush lg = new LinearGradientBrush(r, top, bot, 90f)) g.FillPath(lg, p);
+          using (Pen bp = new Pen(Color.FromArgb(200, UiGfx.Mix(top, Color.White, 0.45f)), 1.3f)) g.DrawPath(bp, p);
+          using (Pen ck = new Pen(Color.White, 2.6f)) {
+            ck.StartCap = LineCap.Round; ck.EndCap = LineCap.Round; ck.LineJoin = LineJoin.Round;
+            g.DrawLines(ck, new PointF[] {
+              new PointF(r.X + box * 0.24f, r.Y + box * 0.52f),
+              new PointF(r.X + box * 0.44f, r.Y + box * 0.72f),
+              new PointF(r.X + box * 0.78f, r.Y + box * 0.28f)
+            });
+          }
+        } else {
+          using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 10, 30, 52))) g.FillPath(b, p);
+          using (Pen bp = new Pen(Color.FromArgb(150, 170, 215, 250), 1.4f)) g.DrawPath(bp, p);
+        }
+      }
+      g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+      using (StringFormat sf = new StringFormat()) {
+        sf.Alignment = StringAlignment.Near;
+        sf.LineAlignment = StringAlignment.Center;
+        sf.Trimming = StringTrimming.EllipsisCharacter;
+        sf.FormatFlags = StringFormatFlags.NoWrap;
+        RectangleF tr = new RectangleF(box + 12f, 0f, Math.Max(0f, Width - box - 14f), Height);
+        using (SolidBrush sh = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.DrawString(Text, Font, sh, new RectangleF(tr.X, tr.Y + 1f, tr.Width, tr.Height), sf);
+        using (SolidBrush br = new SolidBrush(ForeColor)) g.DrawString(Text, Font, br, tr, sf);
+      }
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+      if (e.Button == MouseButtons.Left) { Focus(); Checked = !Checked; }
+      base.OnMouseDown(e);
+    }
+    protected override void OnKeyDown(KeyEventArgs e) {
+      if (e.KeyCode == Keys.Space) { Checked = !Checked; e.Handled = true; }
+      base.OnKeyDown(e);
+    }
+  }
+
   public class BubbleField {
     public int Width;
     public int Height;
@@ -431,6 +522,9 @@ namespace PzUI {
     private Random rnd;
     private class Bubble { public float x, y, r, vy, phase, sway, swayFreq; public Bitmap img; }
     private List<Bubble> bubbles = new List<Bubble>();
+    private bool bubblesOn = true;
+
+    public void SetBubblesOn(bool on) { bubblesOn = on; Render(); }
 
     public BubbleField(int w, int h) {
       Width = w; Height = h;
@@ -541,7 +635,7 @@ namespace PzUI {
     public void Update(float dt) {
       if (dt < 0f) dt = 0f;
       if (dt > 0.1f) dt = 0.1f;
-      if (dt > 0f) {
+      if (dt > 0f && bubblesOn) {
         for (int i = 0; i < bubbles.Count; i++) {
           Bubble b = bubbles[i];
           b.y -= b.vy * dt;
@@ -563,6 +657,7 @@ namespace PzUI {
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.CompositingQuality = CompositingQuality.HighSpeed;
         foreach (Bubble b in bubbles) {
+          if (!bubblesOn) break;
           float cx = b.x + (float)Math.Sin(b.phase) * b.sway;
           g.DrawImage(b.img, cx - b.img.Width * 0.5f, b.y - b.img.Height * 0.5f, b.img.Width, b.img.Height);
         }
@@ -754,6 +849,9 @@ function Cfg($name, $default) {
 }
 $script:githubRepo     = Cfg 'githubRepo' 'El0Dimasso/PZ-Server-Launcher'
 $script:discordInvite  = Cfg 'discordInvite' ''
+# Эффекты оформления (окно «Эффекты»): 1 — включено, 0 — выключено.
+$script:effectBubbles   = ((Cfg 'effectBubbles' '1') -ne '0')
+$script:effectTabSlide  = ((Cfg 'effectTabSlide' '1') -ne '0')
 $script:repoUrl        = 'https://github.com/' + $script:githubRepo
 $script:issuesUrl      = $script:repoUrl + '/issues/new'
 $script:discussionsUrl = $script:repoUrl + '/discussions'
@@ -1106,27 +1204,35 @@ $pageMain.Controls.Add($btnExit)
 
 $btnAbout = New-Object PzUI.AeroButton
 $btnAbout.Location = New-Object System.Drawing.Point(30, 358)
-$btnAbout.Size = New-Object System.Drawing.Size(200, 34)
+$btnAbout.Size = New-Object System.Drawing.Size(154, 34)
 $btnAbout.Text = 'О проекте'
 Set-Btn $btnAbout ([System.Drawing.Color]::FromArgb(44, 126, 186)) 8.5
 $btnAbout.TabStop = $false
 $pageMain.Controls.Add($btnAbout)
 
 $btnReport = New-Object PzUI.AeroButton
-$btnReport.Location = New-Object System.Drawing.Point(250, 358)
-$btnReport.Size = New-Object System.Drawing.Size(200, 34)
+$btnReport.Location = New-Object System.Drawing.Point(192, 358)
+$btnReport.Size = New-Object System.Drawing.Size(154, 34)
 $btnReport.Text = 'Сообщить о баге'
 Set-Btn $btnReport ([System.Drawing.Color]::FromArgb(44, 126, 186)) 8.5
 $btnReport.TabStop = $false
 $pageMain.Controls.Add($btnReport)
 
 $btnUpdates = New-Object PzUI.AeroButton
-$btnUpdates.Location = New-Object System.Drawing.Point(470, 358)
-$btnUpdates.Size = New-Object System.Drawing.Size(200, 34)
-$btnUpdates.Text = 'Проверить обновления'
+$btnUpdates.Location = New-Object System.Drawing.Point(354, 358)
+$btnUpdates.Size = New-Object System.Drawing.Size(154, 34)
+$btnUpdates.Text = 'Обновления'
 Set-Btn $btnUpdates ([System.Drawing.Color]::FromArgb(38, 140, 78)) 8.5
 $btnUpdates.TabStop = $false
 $pageMain.Controls.Add($btnUpdates)
+
+$btnEffects = New-Object PzUI.AeroButton
+$btnEffects.Location = New-Object System.Drawing.Point(516, 358)
+$btnEffects.Size = New-Object System.Drawing.Size(154, 34)
+$btnEffects.Text = 'Эффекты'
+Set-Btn $btnEffects ([System.Drawing.Color]::FromArgb(44, 126, 186)) 8.5
+$btnEffects.TabStop = $false
+$pageMain.Controls.Add($btnEffects)
 
 $lblFooter = New-Object PzUI.FloatLabel
 $lblFooter.Location = New-Object System.Drawing.Point(30, 398)
@@ -1336,6 +1442,81 @@ $lblAboutStatus.ForeColor = [System.Drawing.Color]::FromArgb(210, 232, 250)
 $lblAboutStatus.BackColor = [System.Drawing.Color]::Transparent
 $lblAboutStatus.Text = "Кнопка «Проверить обновления» спрашивает GitHub Releases и сравнивает с версией v$launcherVersion.`r`nБаги и пожелания — в Issues, общение — в Discussions.`r`nСсылку на Discord можно задать в server-config.ini: discordInvite=https://discord.gg/..."
 $pageAbout.Controls.Add($lblAboutStatus)
+
+# ---------- страница «Эффекты» ----------
+$pageEffects = New-Object PzUI.BackdropPanel
+$pageEffects.Location = New-Object System.Drawing.Point(0, 0)
+$pageEffects.Size = New-Object System.Drawing.Size(700, 480)
+$pageEffects.FrameBitmap = $script:backdropFrame
+$pageEffects.Visible = $false
+$backdrop.Controls.Add($pageEffects)
+
+$lblFxTitle = New-Object PzUI.FloatLabel
+$lblFxTitle.Location = New-Object System.Drawing.Point(24, 18)
+$lblFxTitle.Size = New-Object System.Drawing.Size(520, 28)
+$lblFxTitle.Font = New-Object System.Drawing.Font('Segoe UI', 13, [System.Drawing.FontStyle]::Bold)
+$lblFxTitle.ForeColor = [System.Drawing.Color]::White
+$lblFxTitle.BackColor = [System.Drawing.Color]::Transparent
+$lblFxTitle.Text = 'Эффекты оформления'
+$pageEffects.Controls.Add($lblFxTitle)
+
+$btnFxBack = New-Object PzUI.AeroButton
+$btnFxBack.Location = New-Object System.Drawing.Point(592, 18)
+$btnFxBack.Size = New-Object System.Drawing.Size(84, 32)
+$btnFxBack.Text = 'Назад'
+Set-Btn $btnFxBack ([System.Drawing.Color]::FromArgb(44, 126, 186)) 9
+$btnFxBack.TabStop = $false
+$pageEffects.Controls.Add($btnFxBack)
+
+$lblFxSub = New-Object PzUI.FloatLabel
+$lblFxSub.Location = New-Object System.Drawing.Point(24, 54)
+$lblFxSub.Size = New-Object System.Drawing.Size(652, 22)
+$lblFxSub.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$lblFxSub.ForeColor = [System.Drawing.Color]::FromArgb(210, 232, 250)
+$lblFxSub.BackColor = [System.Drawing.Color]::Transparent
+$lblFxSub.Text = 'Галка — эффект включён. Выключенные эффекты не рисуются и не тормозят окно.'
+$pageEffects.Controls.Add($lblFxSub)
+
+$chkFxBubbles = New-Object PzUI.AeroCheck
+$chkFxBubbles.Location = New-Object System.Drawing.Point(24, 96)
+$chkFxBubbles.Size = New-Object System.Drawing.Size(652, 44)
+$chkFxBubbles.Text = 'Пузыри на фоне меню'
+$chkFxBubbles.Checked = [bool]$script:effectBubbles
+$pageEffects.Controls.Add($chkFxBubbles)
+
+$chkFxSlide = New-Object PzUI.AeroCheck
+$chkFxSlide.Location = New-Object System.Drawing.Point(24, 150)
+$chkFxSlide.Size = New-Object System.Drawing.Size(652, 44)
+$chkFxSlide.Text = 'Плавная анимация вкладок в окне сервера'
+$chkFxSlide.Checked = [bool]$script:effectTabSlide
+$pageEffects.Controls.Add($chkFxSlide)
+
+$lblFxStatus = New-Object PzUI.FloatLabel
+$lblFxStatus.Location = New-Object System.Drawing.Point(24, 210)
+$lblFxStatus.Size = New-Object System.Drawing.Size(652, 60)
+$lblFxStatus.Font = New-Object System.Drawing.Font('Segoe UI', 8.5)
+$lblFxStatus.ForeColor = [System.Drawing.Color]::FromArgb(210, 232, 250)
+$lblFxStatus.BackColor = [System.Drawing.Color]::Transparent
+$lblFxStatus.Text = 'Настройки сохраняются в server-config.ini (effectBubbles, effectTabSlide).'
+$pageEffects.Controls.Add($lblFxStatus)
+
+function Set-LauncherCfgValue([string]$key, [string]$value) {
+    try {
+        if (-not (Test-Path -LiteralPath $ConfigFile)) { return }
+        $lines = New-Object System.Collections.Generic.List[string]
+        foreach ($l in @(Get-Content -LiteralPath $ConfigFile -Encoding UTF8)) { $lines.Add($l) }
+        $found = $false
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match ('^\s*' + [regex]::Escape($key) + '\s*=')) {
+                $lines[$i] = "$key=$value"; $found = $true; break
+            }
+        }
+        if (-not $found) { $lines.Add("$key=$value") }
+        [System.IO.File]::WriteAllLines($ConfigFile, $lines.ToArray(), (New-Object System.Text.UTF8Encoding($true)))
+        $script:cfg[$key] = $value
+    } catch { }
+}
+
 # ---------- обновление информации и навигация ----------
 function Update-MainInfo {
     $worldTxt = 'мира ещё нет (создастся при первом запуске)'
@@ -1351,6 +1532,7 @@ function Show-Page([string]$name) {
     $pageMain.Visible = $false
     $pageBackups.Visible = $false
     $pageAbout.Visible = $false
+    $pageEffects.Visible = $false
     if ($name -eq 'backups') {
         $pageBackups.Visible = $true
         $pageBackups.BringToFront()
@@ -1359,6 +1541,9 @@ function Show-Page([string]$name) {
     } elseif ($name -eq 'about') {
         $pageAbout.Visible = $true
         $pageAbout.BringToFront()
+    } elseif ($name -eq 'effects') {
+        $pageEffects.Visible = $true
+        $pageEffects.BringToFront()
     } else {
         $pageMain.Visible = $true
         $pageMain.BringToFront()
@@ -1499,6 +1684,17 @@ $btnUpdates.Add_Click({
     Start-UpdateCheck $false
 })
 $btnAboutBack.Add_Click({ Show-Page 'main' })
+$btnFxBack.Add_Click({ Show-Page 'main' })
+$btnEffects.Add_Click({ Show-Page 'effects' })
+$chkFxBubbles.Add_CheckedChanged({
+    $script:effectBubbles = [bool]$chkFxBubbles.Checked
+    try { $script:bubbleField.SetBubblesOn([bool]$chkFxBubbles.Checked); $backdrop.Invalidate($true) } catch { }
+    Set-LauncherCfgValue 'effectBubbles' $(if ($chkFxBubbles.Checked) { '1' } else { '0' })
+})
+$chkFxSlide.Add_CheckedChanged({
+    $script:effectTabSlide = [bool]$chkFxSlide.Checked
+    Set-LauncherCfgValue 'effectTabSlide' $(if ($chkFxSlide.Checked) { '1' } else { '0' })
+})
 $btnAboutGithub.Add_Click({ try { Start-Process -FilePath $script:repoUrl | Out-Null } catch { } })
 $btnAboutIssues.Add_Click({ try { Start-Process -FilePath $script:issuesUrl | Out-Null } catch { } })
 $btnAboutDiscuss.Add_Click({ try { Start-Process -FilePath $script:discussionsUrl | Out-Null } catch { } })
@@ -1741,12 +1937,15 @@ $script:animTimer.Add_Tick({
     $dt = [float]$script:animSw.Elapsed.TotalSeconds
     $script:animSw.Restart()
     try {
-        $script:bubbleField.Update($dt)
-        $backdrop.Invalidate($true)
+        if ($script:effectBubbles) {
+            $script:bubbleField.Update($dt)
+            $backdrop.Invalidate($true)
+        }
     } catch { }
 })
 $form.Add_Shown({
     $script:animSw.Restart()
+    try { $script:bubbleField.SetBubblesOn([bool]$script:effectBubbles) } catch { }
     $script:animTimer.Start()
     try { Start-UpdateCheck $true } catch { }
 })
